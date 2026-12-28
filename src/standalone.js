@@ -402,7 +402,7 @@ function showGate(){
     const g=document.createElement('div');g.id='gate';
     const draw=()=>{
       g.innerHTML=`<div class="gc"><h1><span class="oo">o</span>enograph</h1>
-      <p>Sign in to open your cellar on any device.</p>
+      <p>All your wines in one place.</p>
       <form id="gf" novalidate>
         <input id="ge" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" placeholder="Email" aria-label="Email">
         <input id="gp" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
