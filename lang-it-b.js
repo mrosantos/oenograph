@@ -102,4 +102,5 @@ pu(/^(\d+) bottles?$/,function(m,n){return n+s1(n,' bottiglia',' bottiglie')});
 
 L.f.pace1=function(pm,nb,sup){return 'Al ritmo di <b>'+pm+'</b> '+(pm=='1.0'?'bottiglia':'bottiglie')+' al mese, le tue '+nb+' '+(nb==1?'bottiglia durerebbe':'bottiglie durerebbero')+' circa <b>'+(sup>=24?(sup/12).toFixed(1)+' anni':Math.round(sup)+' mesi')+'</b>.'};
 L.f.pace2=function(bt,dr,net){return 'Quest’anno finora hai acquistato <b>'+bt+'</b> e bevuto <b>'+dr+'</b>, '+(net>0?'quindi la cantina è cresciuta di <b>'+net+'</b>.':net<0?'quindi la cantina è diminuita di <b>'+(-net)+'</b>.':'quindi è rimasta stabile.')};
+d['New accounts are created in the œnograph app.']='I nuovi account si creano nell’app œnograph.';
 })();

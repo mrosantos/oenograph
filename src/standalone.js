@@ -2,7 +2,7 @@
 // It provides the same small "window.claude" surface the app was written against,
 // so the app code itself barely changes.
 import {initializeApp} from 'firebase/app';
-import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider} from 'firebase/auth';
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider} from 'firebase/auth';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,writeBatch,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
 
 const firebaseConfig={
@@ -300,23 +300,21 @@ function showGate(){
   return new Promise(done=>{
     injectStyle();
     const g=document.createElement('div');g.id='gate';
-    let mode='in';
     const draw=()=>{
       g.innerHTML=`<div class="gc"><h1><span class="oo">o</span>enograph</h1>
-      <p>${mode==='in'?'Sign in to open your cellar on any device.':'Create an account to keep your cellar safe and in sync.'}</p>
+      <p>Sign in to open your cellar on any device.</p>
       <form id="gf" novalidate>
         <input id="ge" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" placeholder="Email" aria-label="Email">
-        <input id="gp" type="password" autocomplete="${mode==='in'?'current-password':'new-password'}" placeholder="Password" aria-label="Password">
+        <input id="gp" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password">
         <div class="err" id="gerr" role="alert"></div>
-        <button class="pri" id="gb" type="submit">${mode==='in'?'Sign in':'Create account'}</button>
+        <button class="pri" id="gb" type="submit">Sign in</button>
       </form>
       <div class="row" style="margin-top:6px">
-        <button class="lnk" id="gt" type="button">${mode==='in'?'Create an account':'I have an account'}</button>
-        ${mode==='in'?'<button class="lnk" id="gr" type="button">Forgot password?</button>':''}
+        <button class="lnk" id="gr" type="button">Forgot password?</button>
       </div>
+      <p class="new" style="margin-top:10px;font-size:13px;opacity:.75">New accounts are created in the œnograph app.</p>
       <button class="mut" id="gl" type="button" style="margin-top:14px">Use without an account<br><span style="font-size:12px">Everything stays on this device</span></button></div>`;
       const E=g.querySelector('#ge'),P=g.querySelector('#gp'),X=g.querySelector('#gerr'),B=g.querySelector('#gb');
-      g.querySelector('#gt').onclick=()=>{mode=mode==='in'?'up':'in';draw()};
       const gr=g.querySelector('#gr');
       if(gr)gr.onclick=async()=>{
         X.className='err';
@@ -330,8 +328,7 @@ function showGate(){
         if(!E.value.trim()||!P.value){X.textContent='Enter your email and password.';return}
         B.disabled=true;window.__loggingIn=1;
         try{
-          if(mode==='in')await signInWithEmailAndPassword(auth,E.value.trim(),P.value);
-          else await createUserWithEmailAndPassword(auth,E.value.trim(),P.value);
+          await signInWithEmailAndPassword(auth,E.value.trim(),P.value);
           const u=auth.currentUser,prev=LS.get('oenoUid');
           if(prev&&u&&prev!==u.uid){DATA_KEYS.forEach(LS.del);try{await photoClear()}catch(e){}}
           if(u)LS.set('oenoUid',u.uid);

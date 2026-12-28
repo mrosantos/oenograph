@@ -124,4 +124,5 @@ pu(/^(\d+) bottles?$/,function(m,n){return n+s1(n,' bouteille',' bouteilles')});
 
 L.f.pace1=function(pm,nb,sup){return 'Au rythme de <b>'+String(pm).replace('.',',')+'</b> '+(+pm<=1?'bouteille':'bouteilles')+' par mois, vos '+nb+' '+(nb<=1?'bouteille durerait':'bouteilles dureraient')+' environ <b>'+(sup>=24?(sup/12).toFixed(1).replace('.',',')+' ans':Math.round(sup)+' mois')+'</b>.'};
 L.f.pace2=function(bt,dr,net){return 'Cette année, vous avez acheté <b>'+bt+'</b> et bu <b>'+dr+'</b>, '+(net>0?'votre cave a donc grandi de <b>'+net+'</b>.':net<0?'votre cave a donc diminué de <b>'+(-net)+'</b>.':'elle est donc restée stable.')};
+d['New accounts are created in the œnograph app.']='Les nouveaux comptes se créent dans l’app œnograph.';
 })();
