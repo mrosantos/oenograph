@@ -43,7 +43,8 @@ const finish=v=>{(resolveReady||(()=>{}))(v);document.documentElement.classList.
 
 let app,auth,fs,user=null;
 const OENO=window.OENO={
-  local:LS.get('oenoLocal')==='1',
+  // No-account mode is for local testing only (localhost); visitors to the site must sign in.
+  local:LS.get('oenoLocal')==='1'&&/^(localhost|127\.0\.0\.1)$/.test(location.hostname),
   get email(){return user?user.email:''},
   get signedIn(){return !!user},
   hasKey:()=>!!LS.get('oenoKey'),
@@ -313,7 +314,7 @@ function showGate(){
         <button class="lnk" id="gr" type="button">Forgot password?</button>
       </div>
       <p class="new" style="margin-top:10px;font-size:13px;opacity:.75">New accounts are created in the œnograph app.</p>
-      <button class="mut" id="gl" type="button" style="margin-top:14px">Use without an account<br><span style="font-size:12px">Everything stays on this device</span></button></div>`;
+</div>`;
       const E=g.querySelector('#ge'),P=g.querySelector('#gp'),X=g.querySelector('#gerr'),B=g.querySelector('#gb');
       const gr=g.querySelector('#gr');
       if(gr)gr.onclick=async()=>{
@@ -322,7 +323,6 @@ function showGate(){
         try{await sendPasswordResetEmail(auth,E.value.trim());X.className='err ok';X.textContent='Reset link sent. Check your email.'}
         catch(e){X.textContent=ERR[e.code]||'Couldn’t send the reset email.'}
       };
-      g.querySelector('#gl').onclick=()=>{LS.set('oenoLocal','1');homeTab();location.reload()};
       g.querySelector('#gf').onsubmit=async ev=>{
         ev.preventDefault();X.className='err';X.textContent='';
         if(!E.value.trim()||!P.value){X.textContent='Enter your email and password.';return}
@@ -332,6 +332,8 @@ function showGate(){
           const u=auth.currentUser,prev=LS.get('oenoUid');
           if(prev&&u&&prev!==u.uid){DATA_KEYS.forEach(LS.del);try{await photoClear()}catch(e){}}
           if(u)LS.set('oenoUid',u.uid);
+          // Wines kept without an account go into the account if its cellar is still empty.
+          if(LS.get('oenoLocal')==='1')LS.set('oenoWasLocal','1');
           LS.del('oenoLocal');LS.del('oenoSrv');homeTab();
           location.reload();
         }catch(e){X.textContent=ERR[e.code]||('Something went wrong ('+(e.code||e.message||'unknown')+').');B.disabled=false;window.__loggingIn=0}
