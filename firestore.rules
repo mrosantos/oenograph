@@ -1,5 +1,5 @@
 rules_version = '2';
-// Draft for the per-wine layout (not deployed). Each account can only reach its own records.
+// Published in the Firebase console 2026-12-28 (per-wine layout). Each account can only reach its own records.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{uid} {
