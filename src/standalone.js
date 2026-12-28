@@ -3,7 +3,7 @@
 // so the app code itself barely changes.
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider} from 'firebase/auth';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,writeBatch,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,getDocsFromCache,updateDoc,writeBatch,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
 
 const firebaseConfig={
   apiKey:"AIzaSyCrJ_OyhjxzG5rQa8gzwT2hM5u14FeJJzI",
@@ -70,7 +70,7 @@ const OENO=window.OENO={
     try{await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,password||''))}
     catch(e){throw {code:e.code||'auth',message:ERR[e.code]||'That password isn’t right.'}}
     const uid=user.uid;
-    for(const sub of ['data','photos']){
+    for(const sub of ['data','photos',...PARTS.map(p=>p[1])]){
       const snap=await getDocs(collection(fs,'users',uid,sub));
       let b=writeBatch(fs),n=0;
       for(const d of snap.docs){b.delete(d.ref);if(++n===400){await b.commit();b=writeBatch(fs);n=0}}
@@ -183,19 +183,96 @@ function makeSample(){
   return s;
 }
 
-/* ---------- cloud database (one document per account) ---------- */
+/* ---------- cloud database (one record per wine, log entry and wishlist item) ----------
+   Same layout as the iPhone app (Oenograph/Sync.swift):
+     users/{uid}/wines/{id}  wishlist/{id}  log/{id}  deleted/{id}
+     users/{uid}/data/meta    places, picks, xcur, rinfo and anything else
+     users/{uid}/data/cellar  the old single document, kept as a copy; marked movedAt once moved
+   Saving sends only what changed since the last read, so edits made on another device
+   to other wines are never overwritten, and no record nears Firestore's 1 MiB limit. */
+const PARTS=[['bottles','wines'],['wishlist','wishlist'],['consumed','log'],['deleted','deleted']];
+const LISTS=new Set(PARTS.map(p=>p[0]));
+const recKey=it=>{const v=it&&it.id;if(v===undefined||v===null||v==='')return null;const k=String(v).replace(/\//g,'_');return k==='.'||k==='..'?'_'+k:k};
+const same=(a,b)=>JSON.stringify(sortKeys(a))===JSON.stringify(sortKeys(b));
+const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):v&&typeof v==='object'?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
+function splitDoc(d){
+  const out={items:{},meta:{}};let n=0;
+  for(const[list,col]of PARTS){const m={};for(const raw of(d[list]||[])){let it={...raw},k=recKey(it);while(k===null||m[k]){n++;it.id=(k||'m')+'~'+n;k=recKey(it)}m[k]=it}out.items[col]=m}
+  for(const k of Object.keys(d))if(!LISTS.has(k)&&k!=='movedAt')out.meta[k]=d[k];
+  return out;
+}
+const num=k=>{const m=/^\d+/.exec(k);return m?Number(m[0]):Infinity};
+function joinDoc(s){
+  const d={...s.meta};
+  for(const[list,col]of PARTS)d[list]=Object.entries(s.items[col]||{}).sort((a,b)=>num(a[0])-num(b[0])||(a[0]<b[0]?-1:a[0]>b[0]?1:0)).map(e=>e[1]);
+  return d;
+}
+function diffDocs(o,n){
+  const puts=[],dels=[];
+  for(const[,col]of PARTS){const a=o.items[col]||{},b=n.items[col]||{};
+    for(const id of Object.keys(b))if(!a[id]||!same(a[id],b[id]))puts.push([col,id,b[id]]);
+    for(const id of Object.keys(a))if(!b[id])dels.push([col,id])}
+  return {puts,dels,meta:same(o.meta,n.meta)?null:n.meta};
+}
 function makeDb(){
-  const ref=p=>{const name=p.split('/').pop();return doc(fs,'users',user.uid,'data',name)};
+  const U=()=>doc(fs,'users',user.uid);
+  const legacy=()=>doc(fs,'users',user.uid,'data','cellar'),meta=()=>doc(fs,'users',user.uid,'data','meta');
+  const col=c=>collection(fs,'users',user.uid,c);
+  const plain=v=>JSON.parse(JSON.stringify(v));
+  let synced=null;   // what the cloud held when last read or written; saves send only the difference
+  async function write(c){
+    let b=writeBatch(fs),n=0;
+    const step=async()=>{if(++n===450){await b.commit();b=writeBatch(fs);n=0}};
+    for(const[c2,id,it]of c.puts){b.set(doc(col(c2),id),plain(it));await step()}
+    for(const[c2,id]of c.dels){b.delete(doc(col(c2),id));await step()}
+    if(c.meta){b.set(meta(),plain(c.meta));await step()}
+    if(n)await b.commit();
+  }
+  async function readAll(fromCache){
+    const s={items:{},meta:{}};
+    const m=fromCache?await getDocFromCache(meta()).catch(()=>null):await getDoc(meta());
+    s.meta=m&&m.exists()?m.data():{};
+    for(const[,c]of PARTS){const q=fromCache?await getDocsFromCache(col(c)):await getDocs(col(c));s.items[c]={};q.forEach(d=>{s.items[c][d.id]=d.data()})}
+    return {s,exists:!!(m&&m.exists())};
+  }
+  // Moves the old single document over, once. Safe to repeat: if records already exist it only
+  // adds missing ones, so newer edits are never undone. The old document is kept, marked movedAt.
+  async function migrate(old){
+    const from=splitDoc(old),have=await readAll(false),c={puts:[],dels:[],meta:have.exists?null:from.meta};
+    for(const[,cn]of PARTS)for(const[id,it]of Object.entries(from.items[cn]))if(!have.s.items[cn][id])c.puts.push([cn,id,it]);
+    await write(c);
+    const now=await readAll(false);
+    for(const[,cn]of PARTS)for(const id of Object.keys(from.items[cn]))if(!now.s.items[cn][id])throw new Error('some of '+cn+' didn\u2019t arrive');
+    await updateDoc(legacy(),{movedAt:Date.now()});
+  }
+  async function load(){
+    if(navigator.onLine===false){
+      const r=await readAll(true);
+      if(!r.exists){const l=await getDocFromCache(legacy()).catch(()=>null);if(l&&l.exists()&&!l.data().movedAt)return {exists:true,data:()=>l.data()}}
+      synced=r.s;return {exists:r.exists,data:()=>joinDoc(r.s)};
+    }
+    const l=await getDoc(legacy());
+    if(l.exists()&&!l.data().movedAt)await migrate(l.data());
+    const r=await readAll(false);
+    synced=r.s;
+    return {exists:r.exists||l.exists(),data:()=>joinDoc(r.s)};
+  }
   return {doc:p=>({
     async get(){
-      const r=ref(p);let s;
-      if(navigator.onLine===false){s=await getDocFromCache(r)}
-      else{try{s=await Promise.race([getDoc(r),timeout(9000)])}catch(e){try{s=await getDocFromCache(r)}catch(e2){throw e}}}
-      return {exists:s.exists(),data:()=>s.data()};
+      try{return await Promise.race([load(),timeout(15000)])}
+      catch(e){
+        // Can't reach the database (or the move didn't finish): show what this device last saw.
+        const l=await getDocFromCache(legacy()).catch(()=>null);
+        if(l&&l.exists()&&!l.data().movedAt){synced=null;return {exists:true,data:()=>l.data()}}
+        const r=await readAll(true);synced=r.s;return {exists:r.exists,data:()=>joinDoc(r.s)}}
     },
     async set(data){
       if(navigator.onLine===false)throw new Error('offline');
-      await Promise.race([setDoc(ref(p),data),timeout(20000,'sync timed out (can\u2019t reach the database)')]);
+      if(!synced)await this.get();
+      const next=splitDoc(plain(data)),c=diffDocs(synced,next);
+      if(!c.puts.length&&!c.dels.length&&!c.meta)return;
+      await Promise.race([write(c),timeout(20000,'sync timed out (can\u2019t reach the database)')]);
+      synced=next;
     }
   })};
 }

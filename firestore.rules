@@ -1,0 +1,26 @@
+rules_version = '2';
+// Draft for the per-wine layout (not deployed). Each account can only reach its own records.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      function me() { return request.auth != null && request.auth.uid == uid; }
+
+      // One record per wine, wishlist item, log entry and recently deleted item.
+      match /wines/{id}    { allow read, write: if me(); }
+      match /wishlist/{id} { allow read, write: if me(); }
+      match /log/{id}      { allow read, write: if me(); }
+      match /deleted/{id}  { allow read, write: if me(); }
+      match /photos/{id}   { allow read, write: if me(); }
+
+      // data/meta (places, picks…) and the old single document data/cellar.
+      match /data/{name} {
+        allow read: if me();
+        allow create, delete: if me();
+        // Once the old document is marked moved it is a frozen copy: older app versions and
+        // website tabs that still save the whole cellar there are refused instead of
+        // overwriting anything. Their edits stay on that device and they show "Couldn't sync".
+        allow update: if me() && (name != 'cellar' || !('movedAt' in resource.data));
+      }
+    }
+  }
+}
