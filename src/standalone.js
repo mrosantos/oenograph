@@ -249,13 +249,13 @@ function makeDb(){
     if(navigator.onLine===false){
       const r=await readAll(true);
       if(!r.exists){const l=await getDocFromCache(legacy()).catch(()=>null);if(l&&l.exists()&&!l.data().movedAt)return {exists:true,data:()=>l.data()}}
-      synced=r.s;return {exists:r.exists,data:()=>joinDoc(r.s)};
+      synced=r.s;return {exists:r.exists,data:()=>plain(joinDoc(r.s))};
     }
     const l=await getDoc(legacy());
     if(l.exists()&&!l.data().movedAt)await migrate(l.data());
     const r=await readAll(false);
     synced=r.s;
-    return {exists:r.exists||l.exists(),data:()=>joinDoc(r.s)};
+    return {exists:r.exists||l.exists(),data:()=>plain(joinDoc(r.s))};
   }
   return {doc:p=>({
     async get(){
@@ -264,7 +264,7 @@ function makeDb(){
         // Can't reach the database (or the move didn't finish): show what this device last saw.
         const l=await getDocFromCache(legacy()).catch(()=>null);
         if(l&&l.exists()&&!l.data().movedAt){synced=null;return {exists:true,data:()=>l.data()}}
-        const r=await readAll(true);synced=r.s;return {exists:r.exists,data:()=>joinDoc(r.s)}}
+        const r=await readAll(true);synced=r.s;return {exists:r.exists,data:()=>plain(joinDoc(r.s))}}
     },
     async set(data){
       if(navigator.onLine===false)throw new Error('offline');
