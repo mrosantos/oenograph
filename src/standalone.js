@@ -2,7 +2,7 @@
 // It provides the same small "window.claude" surface the app was written against,
 // so the app code itself barely changes.
 import {initializeApp} from 'firebase/app';
-import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider} from 'firebase/auth';
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider,OAuthProvider,signInWithPopup,reauthenticateWithPopup,getAdditionalUserInfo,revokeAccessToken} from 'firebase/auth';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,getDocsFromCache,updateDoc,writeBatch,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
 
 const firebaseConfig={
@@ -46,6 +46,9 @@ const OENO=window.OENO={
   // No-account mode is for local testing only (localhost); visitors to the site must sign in.
   local:LS.get('oenoLocal')==='1'&&/^(localhost|127\.0\.0\.1)$/.test(location.hostname),
   get email(){return user?user.email:''},
+  // Signed in with Apple (accounts can have Apple, a password, or both).
+  get apple(){return !!user&&user.providerData.some(p=>p.providerId==='apple.com')},
+  get hiddenEmail(){return !!user&&/@privaterelay\.appleid\.com$/i.test(user.email||'')},
   get signedIn(){return !!user},
   hasKey:()=>!!LS.get('oenoKey'),
   get hasServer(){return srvOK},
@@ -67,8 +70,17 @@ const OENO=window.OENO={
   // Permanently delete the signed-in account and everything stored for it.
   async deleteAccount(password){
     if(!user)throw {code:'no-user',message:'You are not signed in.'};
-    try{await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,password||''))}
-    catch(e){throw {code:e.code||'auth',message:ERR[e.code]||'That password isn’t right.'}}
+    if(OENO.apple){
+      // Apple confirms it's them, then the link to their Apple Account is cut (Apple asks for this).
+      try{
+        const r=await reauthenticateWithPopup(user,appleProvider());
+        const c=OAuthProvider.credentialFromResult(r);
+        if(c&&c.accessToken){try{await revokeAccessToken(auth,c.accessToken)}catch(e){}}
+      }catch(e){throw {code:e.code||'auth',message:ERR[e.code]||'Apple couldn’t confirm it’s you. Please try again.'}}
+    }else{
+      try{await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,password||''))}
+      catch(e){throw {code:e.code||'auth',message:ERR[e.code]||'That password isn’t right.'}}
+    }
     const uid=user.uid;
     for(const sub of ['data','photos',...PARTS.map(p=>p[1])]){
       const snap=await getDocs(collection(fs,'users',uid,sub));
@@ -355,12 +367,16 @@ function injectStyle(){
   #gate button{font:inherit;font-size:16px;cursor:pointer;border:0;border-radius:12px;padding:13px 14px;width:100%}
   #gate .pri{background:var(--acc,#7a2e3b);color:#fff;font-weight:600;margin-top:2px}
   #gate .pri:disabled{opacity:.6}
+  #gate .apl{background:#000;color:#fff;font-weight:500;display:flex;align-items:center;justify-content:center;gap:8px}
+  #gate .apl:disabled{opacity:.6}
+  #gate .or{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--mut,#8a817a);font-size:13px}
+  #gate .or:before,#gate .or:after{content:"";flex:1;height:1px;background:var(--line,#e8e2db)}
   #gate .lnk{background:none;color:var(--acc,#7a2e3b);padding:10px 4px;width:auto;font-size:15px}
   #gate .mut{background:none;color:var(--mut,#8a817a);padding:8px;font-size:14px;width:auto}
   #gate .err{min-height:20px;margin:2px 0 8px;color:#b3261e;font-size:14px}
   #gate .ok{color:var(--acc,#7a2e3b)}
   #gate .row{display:flex;justify-content:space-between;align-items:center}
-  @media (prefers-color-scheme:dark){#gate .err{color:#ff8a80}}`;
+  @media (prefers-color-scheme:dark){#gate .err{color:#ff8a80}#gate .apl{background:#fff;color:#000}}`;
   document.head.appendChild(s);
 }
 const ERR={
@@ -372,8 +388,14 @@ const ERR={
   'auth/weak-password':'Please use at least 6 characters.',
   'auth/network-request-failed':'Can’t reach the server. Check your connection.',
   'auth/too-many-requests':'Too many attempts. Wait a moment and try again.',
-  'auth/missing-password':'Please enter your password.'
+  'auth/missing-password':'Please enter your password.',
+  'auth/popup-blocked':'Your browser blocked the Apple window. Allow pop-ups for this site and try again.',
+  'auth/account-exists-with-different-credential':'This email already has an œnograph account. Sign in with your email and password, or add Apple to it in the œnograph app.',
+  'auth/operation-not-allowed':'Sign in with Apple isn’t available yet. Please use your email for now.',
+  'auth/user-mismatch':'That’s a different Apple Account from the one this account uses.'
 };
+const appleProvider=()=>{const p=new OAuthProvider('apple.com');p.addScope('email');return p};
+const quietAuth=c=>c==='auth/popup-closed-by-user'||c==='auth/cancelled-popup-request'||c==='auth/user-cancelled';
 function showGate(){
   return new Promise(done=>{
     injectStyle();
@@ -387,10 +409,12 @@ function showGate(){
         <div class="err" id="gerr" role="alert"></div>
         <button class="pri" id="gb" type="submit">Sign in</button>
       </form>
+      <div class="or"><span>or</span></div>
+      <button class="apl" id="ga" type="button"><svg viewBox="0 0 17 20" width="15" height="18" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.5 1.3-.1 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.4-2.8-.1 0-2.6-1-2.6-4.2zM11.6 3c.7-.8 1.1-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"/></svg>Continue with Apple</button>
       <div class="row" style="margin-top:6px">
         <button class="lnk" id="gr" type="button">Forgot password?</button>
       </div>
-      <p class="new" style="margin-top:10px;font-size:13px;opacity:.75">New accounts are created in the œnograph app.</p>
+      <p class="new" style="margin-top:10px;font-size:13px;opacity:.75">New accounts are created in the œnograph app, with Apple or an email.</p>
 </div>`;
       const E=g.querySelector('#ge'),P=g.querySelector('#gp'),X=g.querySelector('#gerr'),B=g.querySelector('#gb');
       const gr=g.querySelector('#gr');
@@ -400,19 +424,46 @@ function showGate(){
         try{await sendPasswordResetEmail(auth,E.value.trim());X.className='err ok';X.textContent='Reset link sent. Check your email.'}
         catch(e){X.textContent=ERR[e.code]||'Couldn’t send the reset email.'}
       };
+      const signedIn=async()=>{
+        const u=auth.currentUser,prev=LS.get('oenoUid');
+        if(prev&&u&&prev!==u.uid){DATA_KEYS.forEach(LS.del);try{await photoClear()}catch(e){}}
+        if(u)LS.set('oenoUid',u.uid);
+        // Wines kept without an account go into the account if its cellar is still empty.
+        if(LS.get('oenoLocal')==='1')LS.set('oenoWasLocal','1');
+        LS.del('oenoLocal');LS.del('oenoSrv');homeTab();
+        location.reload();
+      };
+      const A=g.querySelector('#ga');
+      // Apple here only signs in to accounts made in the app. If Firebase had to make a brand-new
+      // account for this tap, that new, empty account is removed again at once: only one made by
+      // this very sign-in, never one that existed before (those come back with isNewUser false).
+      A.onclick=async()=>{
+        X.className='err';X.textContent='';A.disabled=true;window.__loggingIn=1;
+        try{
+          const r=await signInWithPopup(auth,appleProvider());
+          const info=getAdditionalUserInfo(r),u=r.user;
+          if(info&&info.isNewUser){
+            const onlyApple=u.providerData.length===1&&u.providerData[0].providerId==='apple.com';
+            const t0=Date.parse(u.metadata.creationTime),t1=Date.parse(u.metadata.lastSignInTime);
+            const justMade=onlyApple&&Math.abs(t1-t0)<120000&&Date.now()-t0<600000;
+            if(justMade){try{await deleteUser(u)}catch(e){}}
+            try{await signOut(auth)}catch(e){}
+            X.textContent='There’s no œnograph account for this Apple Account yet. Create one in the œnograph app first, then sign in here.';
+            A.disabled=false;window.__loggingIn=0;return;
+          }
+          await signedIn();
+        }catch(e){
+          if(!quietAuth(e.code))X.textContent=ERR[e.code]||('Something went wrong ('+(e.code||e.message||'unknown')+').');
+          A.disabled=false;window.__loggingIn=0;
+        }
+      };
       g.querySelector('#gf').onsubmit=async ev=>{
         ev.preventDefault();X.className='err';X.textContent='';
         if(!E.value.trim()||!P.value){X.textContent='Enter your email and password.';return}
         B.disabled=true;window.__loggingIn=1;
         try{
           await signInWithEmailAndPassword(auth,E.value.trim(),P.value);
-          const u=auth.currentUser,prev=LS.get('oenoUid');
-          if(prev&&u&&prev!==u.uid){DATA_KEYS.forEach(LS.del);try{await photoClear()}catch(e){}}
-          if(u)LS.set('oenoUid',u.uid);
-          // Wines kept without an account go into the account if its cellar is still empty.
-          if(LS.get('oenoLocal')==='1')LS.set('oenoWasLocal','1');
-          LS.del('oenoLocal');LS.del('oenoSrv');homeTab();
-          location.reload();
+          await signedIn();
         }catch(e){X.textContent=ERR[e.code]||('Something went wrong ('+(e.code||e.message||'unknown')+').');B.disabled=false;window.__loggingIn=0}
       };
     };
