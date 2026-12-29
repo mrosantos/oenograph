@@ -811,7 +811,7 @@ function norm(b){if(!Array.isArray(b.lots)||!b.lots.length)b.lots=[{id:'l0',qty:
 const fix=()=>{DEL=DEL.filter(d=>d.delAt>Date.now()-2592e6);B.forEach(b=>{norm(b);b.from=ok(b.from)||'';b.to=ok(b.to)||''})};
 /* Settings › Get in touch: an email with the subject filled in (subjects stay English so the inbox can sort them). */
 function mailUs(k){const a=k=='hello'?'hello@oenograph.app':'support@oenograph.app',sub=k=='hello'?'Hello from œnograph':'Feature request';
- location.href='mailto:'+a+'?subject='+encodeURIComponent(sub)+'&body='+encodeURIComponent('\n\n\n—\nœnograph website');
+ location.href='mailto:'+a+'?subject='+encodeURIComponent(sub);
  setTimeout(()=>toast(k=='hello'?'If no email opened, write to hello@oenograph.app':'If no email opened, write to support@oenograph.app',9000),800)}
 let tt;function toast(t,ms=6000){tie();const e=$('#toast');e.classList.remove('ut');e.style.pointerEvents='';e.textContent=t;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),ms)}
 window.onerror=m=>toast('Error: '+m);
