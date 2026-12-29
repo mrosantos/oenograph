@@ -3,7 +3,7 @@
 // so the app code itself barely changes.
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider,OAuthProvider,signInWithPopup,reauthenticateWithPopup,getAdditionalUserInfo,revokeAccessToken} from 'firebase/auth';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,getDocsFromCache,updateDoc,writeBatch,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,getDocsFromCache,updateDoc,writeBatch,waitForPendingWrites,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
 
 const firebaseConfig={
   apiKey:"AIzaSyCrJ_OyhjxzG5rQa8gzwT2hM5u14FeJJzI",
@@ -232,13 +232,17 @@ function makeDb(){
   const col=c=>collection(fs,'users',user.uid,c);
   const plain=v=>JSON.parse(JSON.stringify(v));
   let synced=null;   // what the cloud held when last read or written; saves send only the difference
-  async function write(c){
+  let queued=false;  // edits made offline are waiting in Firestore's own queue on this device
+  // With wait=false (offline) the batches are only handed to that queue: it survives closing the
+  // tab and is sent by itself next time the site is open online.
+  async function write(c,wait=true){
     let b=writeBatch(fs),n=0;
-    const step=async()=>{if(++n===450){await b.commit();b=writeBatch(fs);n=0}};
+    const send=()=>{const p=b.commit();if(wait)return p;p.catch(()=>{})};
+    const step=async()=>{if(++n===450){await send();b=writeBatch(fs);n=0}};
     for(const[c2,id,it]of c.puts){b.set(doc(col(c2),id),plain(it));await step()}
     for(const[c2,id]of c.dels){b.delete(doc(col(c2),id));await step()}
     if(c.meta){b.set(meta(),plain(c.meta));await step()}
-    if(n)await b.commit();
+    if(n)await send();
   }
   async function readAll(fromCache){
     const s={items:{},meta:{}};
@@ -270,6 +274,15 @@ function makeDb(){
     return {exists:r.exists||l.exists(),data:()=>plain(joinDoc(r.s))};
   }
   return {doc:p=>({
+    // The page tidies what it loads (empty years, totals…). That tidied copy is the starting point
+    // for the next save, so tidying alone never counts as an edit and never overwrites a wine
+    // that was changed on another device in the meantime.
+    base(data){
+      if(!synced)return;
+      const n=splitDoc(plain(data));
+      for(const[,c]of PARTS)for(const id of Object.keys(synced.items[c]||{}))if(n.items[c][id])synced.items[c][id]=n.items[c][id];
+      for(const k of Object.keys(n.meta))synced.meta={...synced.meta,[k]:n.meta[k]};
+    },
     async get(){
       try{return await Promise.race([load(),timeout(15000)])}
       catch(e){
@@ -279,12 +292,14 @@ function makeDb(){
         const r=await readAll(true);synced=r.s;return {exists:r.exists,data:()=>plain(joinDoc(r.s))}}
     },
     async set(data){
-      if(navigator.onLine===false)throw new Error('offline');
       if(!synced)await this.get();
-      const next=splitDoc(plain(data)),c=diffDocs(synced,next);
-      if(!c.puts.length&&!c.dels.length&&!c.meta)return;
+      const off=navigator.onLine===false;
+      if(!synced)throw new Error(off?'offline':'can\u2019t reach the database');
+      const next=splitDoc(plain(data)),c=diffDocs(synced,next),none=!c.puts.length&&!c.dels.length&&!c.meta;
+      if(off){if(!none){await write(c,false);synced=next;queued=true}throw new Error('offline')}
+      if(none){if(queued){await Promise.race([waitForPendingWrites(fs),timeout(20000,'sync timed out (can\u2019t reach the database)')]);queued=false}return}
       await Promise.race([write(c),timeout(20000,'sync timed out (can\u2019t reach the database)')]);
-      synced=next;
+      synced=next;queued=false;
     }
   })};
 }
