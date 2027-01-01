@@ -3,7 +3,7 @@
 // so the app code itself barely changes.
 import {initializeApp} from 'firebase/app';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,sendPasswordResetEmail,signOut,deleteUser,reauthenticateWithCredential,EmailAuthProvider,OAuthProvider,signInWithPopup,reauthenticateWithPopup,getAdditionalUserInfo,revokeAccessToken} from 'firebase/auth';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,getDocsFromCache,updateDoc,writeBatch,waitForPendingWrites,terminate,clearIndexedDbPersistence} from 'firebase/firestore';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,getDocFromCache,setDoc,deleteDoc,collection,getDocs,getDocsFromCache,updateDoc,writeBatch,waitForPendingWrites,terminate,clearIndexedDbPersistence,onSnapshot,deleteField} from 'firebase/firestore';
 
 const firebaseConfig={
   apiKey:"AIzaSyCrJ_OyhjxzG5rQa8gzwT2hM5u14FeJJzI",
@@ -65,6 +65,28 @@ const OENO=window.OENO={
     // It is only cleared when a different account signs in.
     LS.del('oenoLocal');LS.del('oenoSrv');homeTab();
     location.reload()
+  },
+  // Saved addresses: users/{uid}/data/addresses, one field per address, same as the app.
+  // Only the changed address is ever written (merge), so other devices' addresses are never touched.
+  addr:{
+    ref:()=>doc(fs,'users',user.uid,'data','addresses'),
+    local(){try{return JSON.parse(LS.get('oenoA')||'{}')}catch(e){return {}}},
+    watch(cb){if(!user){if(OENO.local)cb(this.local());return}onSnapshot(this.ref(),s=>cb(s.exists()?s.data():{}),()=>{})},
+    async put(id,v){
+      if(!user){const a=this.local();a[id]={...a[id],...v};LS.set('oenoA',JSON.stringify(a));return}
+      const w={};for(const k of Object.keys(v))w[k]=v[k]===undefined?deleteField():v[k];
+      await setDoc(this.ref(),{[id]:w},{merge:true});
+    },
+    async del(id){
+      if(!user){const a=this.local();delete a[id];LS.set('oenoA',JSON.stringify(a));return}
+      await setDoc(this.ref(),{[id]:deleteField()},{merge:true});
+    }
+  },
+  // The Apple Maps token is kept in Cloudflare and given only to signed-in people.
+  async mapsToken(){
+    if(!user)return '';
+    const r=await fetch('/api/maps-token',{headers:{authorization:'Bearer '+await user.getIdToken()}});
+    return r.ok?(await r.json()).token||'':'';
   },
   goLogin(){LS.del('oenoLocal');location.reload()},
   // Permanently delete the signed-in account and everything stored for it.

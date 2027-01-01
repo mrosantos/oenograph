@@ -49,6 +49,8 @@ const today=()=>new Date().toISOString().slice(0,10);
 async function api(req,env,path){
   const who=await verify((req.headers.get('authorization')||'').replace(/^Bearer\s+/i,''),env);
   if(!who)return json({error:'signin',message:'Please sign in again.'},401);
+  // Apple Maps token (a Cloudflare secret, limited by Apple to oenograph.app), for any signed-in account.
+  if(path==='/api/maps-token'&&req.method==='GET')return env.MAPS_TOKEN?json({token:env.MAPS_TOKEN}):json({error:'not_setup'},503);
   if(!invited(env,who.email))return json({error:'not_invited',message:'Claude features aren’t turned on for this account.'},403);
   if(!env.ANTHROPIC_KEY)return json({error:'not_setup',message:'Claude features aren’t set up yet.'},503);
   const stub=env.USAGE.get(env.USAGE.idFromName(who.uid));
