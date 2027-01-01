@@ -2200,9 +2200,13 @@ const adAll=()=>Object.entries(AD||{}).filter(([,v])=>okAt(v&&{...v,name:v.name|
 const byAt=(a,b)=>(+a.at||0)-(+b.at||0)||(a.id<b.id?-1:a.id>b.id?1:0);
 const adHomes=()=>adAll().filter(a=>a.kind==='home').sort((a,b)=>(a.since||'').localeCompare(b.since||'')||byAt(a,b));
 const adOthers=()=>adAll().filter(a=>a.kind==='other').sort(byAt);
+/* Names an address had before, so tastings written under one still find it (the app keeps the same list). */
+const adWas=a=>a&&Array.isArray(a.was)?a.was.filter(n=>typeof n==='string'&&n):[];
+const wasAfter=(a,nm)=>[...adWas(a),a.name].filter((n,i,L)=>foldP(n)!==foldP(nm)&&L.findIndex(x=>foldP(x)===foldP(n))===i);
 function savedFor(text,date){const t=String(text||'').trim();if(!t)return null;
  if(isHomeW(t)){const H=adHomes(),h=date?H.filter(a=>(a.since||'')<=date).pop():(H.length===1&&!H[0].since?H[0]:null);if(h)return {...h,name:t}}
- const o=adOthers().filter(a=>foldP(a.name)===foldP(t)&&(date?(!a.since||a.since<=date)&&(!a.until||date<=a.until):!a.since&&!a.until)).pop();
+ const L=adOthers().filter(a=>date?(!a.since||a.since<=date)&&(!a.until||date<=a.until):!a.since&&!a.until),q=foldP(t);
+ const o=L.filter(a=>foldP(a.name)===q).pop()||L.filter(a=>adWas(a).some(n=>foldP(n)===q)).pop();   // now called that, or else used to be
  return o?{...o,name:t}:null}
 const placeOf=(text,at,date)=>atFor(at,text)||savedFor(text,date);
 const addrLine=(text,at)=>{const a=atFor(at,text);return a&&a.addr?a.addr:''};
@@ -2297,6 +2301,7 @@ function saveAddr(){if(!adE)return;const h=adE.kind==='home',nm=$('#ad_name').va
  const v={kind:adE.kind,name:h?(o&&o.name||'Home'):nm,addr:adAt.addr,lat:adAt.lat,lon:adAt.lon};
  if(adAt.apple)v.apple=adAt.apple;else if(o&&o.apple)v.apple=undefined;   // undefined = remove that field
  if(!o)v.at=Date.now();
+ if(!h&&o&&o.name!==nm){const w=wasAfter(AD[adE.id]||o,nm);if(w.length||adWas(o).length)v.was=w}
  if(h){const d=$('#ad_in').value;if(d)v.since=d;else if(o&&!o.since){}else return adMsg('Add the date you moved in.')}
  else if(adE.dates){const f=$('#ad_from').value,t=$('#ad_to').value;if(!f||!t)return adMsg('Add both dates.');if(f>t)return adMsg('The first date should come before the last.');v.since=f;v.until=t}
  else{v.since=null;v.until=null}
